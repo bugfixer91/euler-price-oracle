@@ -1,36 +1,46 @@
 // SPDX-License-Identifier: UNLICENSED
 pragma solidity 0.8.22;
 
-import "forge-std/Test.sol";
-import {boundAddr} from "test/utils/TestUtils.sol";
-import {IOracle} from "src/interfaces/IOracle.sol";
-import {ImmutableAddressArray} from "src/lib/ImmutableAddressArray.sol";
-import {Aggregator} from "src/strategy/aggregator/Aggregator.sol";
-import {MinAggregator} from "src/strategy/aggregator/MinAggregator.sol";
+import {Test} from "forge-std/Test.sol";
+import {LibPRNG} from "@solady/utils/LibPRNG.sol";
+import {MinAggregatorHarness} from "test/utils/MinAggregatorHarness.sol";
+import {PackedUint32Array} from "src/lib/PackedUint32Array.sol";
 
 contract MinAggregatorTest is Test {
-    function test_Constructor_RevertWhen_OraclesArrayIsTooLong(address[] memory _oracles, uint256 quorum) public {
-        vm.assume(_oracles.length > 8);
-        quorum = bound(quorum, 1, _oracles.length);
-        vm.expectRevert(abi.encodeWithSelector(ImmutableAddressArray.ArrayTooLarge.selector, _oracles.length, 8));
-        new MinAggregator(_oracles, quorum);
+    uint256 private constant SHUFFLE_ITERATIONS = 100;
+    MinAggregatorHarness immutable harness;
+
+    constructor() {
+        address[] memory oracles = new address[](1);
+        oracles[0] = makeAddr("oracle");
+        harness = new MinAggregatorHarness(oracles, 1);
     }
 
-    function test_Constructor_RevertWhen_OraclesArrayIsEmpty(uint256 quorum) public {
-        vm.expectRevert(ImmutableAddressArray.ArrayEmpty.selector);
-        new MinAggregator(new address[](0), quorum);
+    function test_AggregateQuotes(LibPRNG.PRNG memory prng, uint256[] memory quotes, PackedUint32Array mask) public {
+        vm.assume(quotes.length > 0 && quotes.length <= 8);
+
+        uint256 min = type(uint256).max;
+        for (uint256 i = 0; i < quotes.length; ++i) {
+            if (quotes[i] < min) min = quotes[i];
+        }
+
+        for (uint256 i = 0; i < SHUFFLE_ITERATIONS; ++i) {
+            LibPRNG.shuffle(prng, quotes);
+            uint256 result = harness.aggregateQuotes(quotes, mask);
+            assertEq(result, min);
+        }
     }
 
-    function test_Constructor_RevertWhen_QuorumIsZero(address[] memory _oracles) public {
-        vm.assume(_oracles.length <= 8 && _oracles.length > 0);
-        vm.expectRevert(Aggregator.QuorumZero.selector);
-        new MinAggregator(_oracles, 0);
-    }
+    function test_AggregateQuotes_Concrete(LibPRNG.PRNG memory prng, PackedUint32Array mask) public {
+        uint256[] memory quotes = new uint256[](3);
+        quotes[0] = 0;
+        quotes[1] = 1;
+        quotes[2] = 2;
 
-    function test_Constructor_RevertWhen_QuorumGtOraclesLength(address[] memory _oracles, uint256 quorum) public {
-        vm.assume(_oracles.length <= 8 && _oracles.length > 0);
-        quorum = bound(quorum, _oracles.length + 1, type(uint256).max);
-        vm.expectRevert(abi.encodeWithSelector(Aggregator.QuorumTooLarge.selector, quorum, _oracles.length));
-        new MinAggregator(_oracles, quorum);
+        for (uint256 i = 0; i < SHUFFLE_ITERATIONS; ++i) {
+            LibPRNG.shuffle(prng, quotes);
+            uint256 result = harness.aggregateQuotes(quotes, mask);
+            assertEq(result, 0);
+        }
     }
 }
